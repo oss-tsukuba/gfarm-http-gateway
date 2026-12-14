@@ -368,9 +368,11 @@ Edit the following two files:
 
 - **`GFARM_HTTP_SESSION_SECRET`** - set a strong, random secret.
 
-  Generate a random value (~64 Base64 chars):
+  Generate a random value (32 bytes encoded in base64, 44 characters),
+  which is also used as the key to encrypt the session
+  (`GFARM_HTTP_SESSION_ENCRYPT=yes`, default):
   ```bash
-  python3 -c "import secrets,base64; print(base64.urlsafe_b64encode(secrets.token_bytes(48)).decode())"
+  openssl rand -base64 32
   ```
 
   Then set it in the config (single line, quoted):
