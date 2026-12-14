@@ -22,7 +22,7 @@ GFARM_HTTP_TMPDIR="/tmp/gfarm-http-gateway"
 # ========================================
 
 # GFARM_HTTP_SESSION_SECRET
-#   value: random 32 url-safe base64-encoded bytes
+#   value: random 32 bytes encoded in base64
 #          (ex. `openssl rand -base64 32`)
 #   ex.: GFARM_HTTP_SESSION_SECRET="qU70WDyIpXdSOT9/7l0hICy0597EPRs/aPb5Mj5Xniw="
 GFARM_HTTP_SESSION_SECRET=

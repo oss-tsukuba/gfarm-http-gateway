@@ -644,9 +644,23 @@ api_dir = os.path.dirname(api_path)
 top_dir = os.path.dirname(api_dir)
 bin_dir = f"{top_dir}/bin"
 
+
+def fernet_key(secret):
+    # Fernet requires 32 bytes encoded in the url-safe base64.
+    # "+" and "/" of the standard base64 (e.g. `openssl rand -base64 32`)
+    # are converted to "-" and "_", which encode the same bytes.
+    # (newer cryptography rejects "+" and "/")
+    return secret.strip().translate(str.maketrans("+/", "-_"))
+
+
 if SESSION_ENCRYPT:
     # fer = Fernet(Fernet.generate_key())
-    fer = Fernet(SESSION_SECRET)
+    try:
+        fer = Fernet(fernet_key(SESSION_SECRET))
+    except ValueError as e:
+        logger.error("GFARM_HTTP_SESSION_SECRET must be 32 random bytes"
+                     f" encoded in base64 (openssl rand -base64 32): {e}")
+        exit_error()
 else:
     fer = None
 
