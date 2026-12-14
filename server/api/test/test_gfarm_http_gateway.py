@@ -653,6 +653,48 @@ async def test_file_import_err(mock_claims, mock_gfrm, mock_exec):
     assert kwargs["force"] is True
 
 
+# the close of gfreg is delayed by the read-only mode of gfmd,
+# and the temporary file cannot be removed in the read-only mode
+expect_gfreg_close_delayed = (
+    b"",
+    b"closing /a/gfarm-http.upload.x: close delayed until read-only mode"
+    b" is disabled. check the file or run again after read-only mode is"
+    b" disabled\n",
+    1)
+expect_gfrm_read_only = (b"", b"gfrm: /a/x: read only file system\n", 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mock_gfrm", [expect_gfrm_read_only], indirect=True)
+@pytest.mark.parametrize("mock_exec", [expect_gfreg_close_delayed],
+                         indirect=True)
+async def test_file_import_read_only(mock_claims, mock_gfrm, mock_exec):
+    response = client.put("/file/a/testfile.txt",
+                          content=b"test data",
+                          headers=req_headers_oidc_auth)
+    args, kwargs = mock_exec.call_args
+    tmppath = args[-1]
+    assert tmppath.startswith("/a/gfarm-http.upload.testfile.txt.")
+    expect_msg_list = ["Failed to execute: gfreg",
+                       "Gfarm is in read-only mode, try again later",
+                       f"the temporary file {tmppath} is left"]
+    assert_gfarm_http_error(response, 503, "gfreg", expect_msg_list, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mock_gfrm", [expect_no_stdout], indirect=True)
+@pytest.mark.parametrize("mock_exec", [expect_gfreg_err], indirect=True)
+async def test_file_import_err_not_left(mock_claims, mock_gfrm, mock_exec):
+    response = client.put("/file/a/testfile.txt",
+                          content=b"test data",
+                          headers=req_headers_oidc_auth)
+    assert_gfarm_http_error(response, 500, "gfreg",
+                            ["Failed to execute: gfreg"], None)
+    message = response.json()["detail"]["message"]
+    assert "read-only" not in message
+    assert "is left" not in message
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mock_exec", [expect_no_stdout], indirect=True)
 async def test_file_remove(mock_claims, mock_exec):
@@ -1173,6 +1215,38 @@ async def test_file_copy(
     lines = [line async for line in response.aiter_lines()]
     assert any('"copied":' in line for line in lines)
     assert any('"done": true' in line.lower() for line in lines)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mock_gfrm", [expect_gfrm_read_only], indirect=True)
+@pytest.mark.parametrize("mock_gfexport", [(b"", 0)], indirect=True)
+@pytest.mark.parametrize("mock_exec", [expect_gfreg_close_delayed],
+                         indirect=True)
+async def test_file_copy_read_only(
+    mock_claims,
+    mock_get_file_info,
+    mock_exec,
+    mock_gfexport,
+    mock_gfrm
+):
+    copy_data = {
+        "source": "/dir1/file1.txt",
+        "destination": "/dir2/file2.txt",
+    }
+
+    response = client.put("/copy",
+                          json=copy_data,
+                          headers=req_headers_oidc_auth)
+
+    assert response.status_code == 200
+    lines = [json.loads(line) async for line in response.aiter_lines()
+             if line]
+    last = lines[-1]
+    assert last["done"] is True
+    tmppath = mock_gfrm.call_args.args[1]
+    assert tmppath.startswith("/dir2/gfarm-http.copy.file2.txt.")
+    assert "Gfarm is in read-only mode, try again later" in last["error"]
+    assert f"the temporary file {tmppath} is left" in last["error"]
 
 
 @pytest.mark.asyncio

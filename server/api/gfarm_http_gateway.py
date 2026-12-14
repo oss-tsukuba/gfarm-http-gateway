@@ -2570,6 +2570,28 @@ def last_emsg(elist):
     return ""
 
 
+# Gfarm errors due to the read-only mode of gfmd (or of the spool of gfsd).
+# Since Gfarm 2.8.14, the close of a written file in the read-only mode of
+# gfmd fails at once with "close delayed until read-only mode is disabled".
+# What was written is usually reflected after the read-only mode is
+# disabled, but it is not guaranteed.
+GFARM_READ_ONLY_ERRORS = (
+    "close delayed until read-only mode is disabled",
+    "read only file system",
+)
+
+
+def is_gfarm_read_only_error(elist):
+    errstr = str(elist).lower()
+    return any(err in errstr for err in GFARM_READ_ONLY_ERRORS)
+
+
+def tmpfile_left_msg(tmppath):
+    # the temporary file cannot be removed in the read-only mode
+    return (f"the temporary file {tmppath} is left,"
+            " remove it after the read-only mode is disabled")
+
+
 def is_utf8(s):
     try:
         s.encode('utf-8').decode('utf-8')
@@ -3324,15 +3346,23 @@ async def file_import(gfarm_path: str,
     stderr_task3 = asyncio.create_task(log_stderr(gfrm_cmd, p3, elist))
     await stderr_task3
     # ignore error
-    return_code = await p3.wait()
+    return_code_rm = await p3.wait()
     logger.debug(f"{ipaddr}:0 user={user}, cmd={gfrm_cmd}, path={tmppath},"
-                 f" return={return_code}")
+                 f" return={return_code_rm}")
 
     code = status.HTTP_500_INTERNAL_SERVER_ERROR
     if error:
         message = f"I/O error({str(error)}): path={gfarm_path}"
     else:
         message = f"Failed to execute: gfreg {' '.join(args)}"
+    if is_gfarm_read_only_error(elist):
+        # temporary, the client may retry later
+        code = status.HTTP_503_SERVICE_UNAVAILABLE
+        message += ": Gfarm is in read-only mode, try again later"
+    if return_code_rm != 0:
+        logger.warning(f"{ipaddr}:0 user={user}, cmd={gfrm_cmd},"
+                       f" path={tmppath}: {tmpfile_left_msg(tmppath)}")
+        message += f"; {tmpfile_left_msg(tmppath)}"
     stdout = ""
     raise gfarm_http_error(opname, code, message, stdout, elist)
 
@@ -3466,8 +3496,17 @@ async def file_copy(copy_data: FileOperation,
             # cleanup
             p_clean = await gfrm(env, tmppath, force=True)
             await asyncio.create_task(log_stderr("gfrm", p_clean, elist))
-            await p_clean.wait()
-            current_status["error"] = "copy failed"
+            return_code_rm = await p_clean.wait()
+            error_message = "copy failed"
+            if is_gfarm_read_only_error(elist):
+                error_message += \
+                    ": Gfarm is in read-only mode, try again later"
+            if return_code_rm != 0:
+                logger.warning(f"{ipaddr}:0 user={user}, cmd=gfrm,"
+                               f" path={tmppath}:"
+                               f" {tmpfile_left_msg(tmppath)}")
+                error_message += f"; {tmpfile_left_msg(tmppath)}"
+            current_status["error"] = error_message
             current_status["done"] = True
             yield json.dumps(current_status) + "\n"
             return
