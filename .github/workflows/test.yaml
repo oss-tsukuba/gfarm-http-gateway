@@ -10,8 +10,7 @@ on:
 
 jobs:
   test:
-    # Playwright 1.55 does not support ubuntu-latest (Ubuntu 26.04)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: checkout
         uses: actions/checkout@v4
